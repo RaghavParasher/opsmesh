@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Next.js build output
+.next/
+out/
+
+# Local environment & runtime data
+.env
+.env.local
+.env.*.local
+.opsmesh-data/
+
+# Logs & OS files
+npm-debug.log*
+.DS_Store
+Thumbs.db
