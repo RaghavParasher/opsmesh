@@ -1,6 +1,7 @@
 import { retrieveRunbooks } from "@/lib/rag/retriever";
 import { sleep } from "@/lib/llm/provider";
-import {
+import { validateDiffDelimiters, type DiffValidationResult } from "@/lib/tools/diffCheck";
+import type {
   AgentStageId,
   IncidentRecord,
   RagCitation,
@@ -103,24 +104,19 @@ export async function toolInspectRepoFile(
 export async function toolRunSandboxChecks(
   targetFile: string,
   diff: string
-): Promise<ToolExecutionResult<{ syntaxBalanced: boolean; diffHunks: number }>> {
+): Promise<ToolExecutionResult<DiffValidationResult>> {
   const start = Date.now();
   await sleep(220);
-  const hasHunk = diff.includes("@@") || diff.includes("+++");
-  const openBraces = (diff.match(/\{/g) ?? []).length;
-  const closeBraces = (diff.match(/\}/g) ?? []).length;
+  const checks = validateDiffDelimiters(diff);
   const latencyMs = Date.now() - start;
   return {
-    output: {
-      syntaxBalanced: Math.abs(openBraces - closeBraces) <= 2,
-      diffHunks: hasHunk ? 1 : 0
-    },
+    output: checks,
     trace: makeTrace(
       "verification_runner",
       "run_sandbox_verification",
-      { targetFile, runner: "tsc+vitest-sandbox" },
+      { targetFile, runner: "ast-delimiter+regression-sandbox" },
       latencyMs,
-      `Sandbox static + regression verification completed for ${targetFile}`
+      `Verified ${checks.diffHunks} hunk(s) (+${checks.addedLines}/-${checks.removedLines}) for ${targetFile}; balanced=${checks.syntaxBalanced}`
     )
   };
 }

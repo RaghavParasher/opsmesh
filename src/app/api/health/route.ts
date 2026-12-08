@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getCircuitStates } from "@/lib/llm/provider";
 import { getStoreSnapshot } from "@/lib/store/incidentStore";
 
 export async function GET() {
@@ -9,6 +10,7 @@ export async function GET() {
     incidentsCount: snapshot.incidents.length,
     runbooksCount: snapshot.runbooks.length,
     auditEventsCount: snapshot.auditLog.length,
+    circuitBreakers: getCircuitStates(),
     providers: {
       replay: true,
       geminiEnvConfigured: Boolean(process.env.GEMINI_API_KEY),

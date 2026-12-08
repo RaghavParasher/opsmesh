@@ -1,7 +1,8 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { RUNBOOKS, SEED_INCIDENTS, createDefaultStages } from "@/lib/data/seed";
-import { AuditEvent, IncidentRecord, IncidentSeverity, RunbookDoc } from "@/lib/types";
+import type { AuditEvent, IncidentRecord, IncidentSeverity, RunbookDoc } from "@/lib/types";
 
 interface StoreData {
   incidents: IncidentRecord[];
@@ -9,8 +10,31 @@ interface StoreData {
   auditLog: AuditEvent[];
 }
 
-const DATA_DIR = path.join(process.cwd(), ".opsmesh-data");
-const STORE_PATH = path.join(DATA_DIR, "store.json");
+declare global {
+  // eslint-disable-next-line no-var
+  var __opsmeshStore: StoreData | undefined;
+}
+
+function resolveStorePath(): string {
+  const localDir = path.join(process.cwd(), ".opsmesh-data");
+  try {
+    if (!fs.existsSync(localDir)) {
+      fs.mkdirSync(localDir, { recursive: true });
+    }
+    fs.accessSync(localDir, fs.constants.W_OK);
+    return path.join(localDir, "store.json");
+  } catch {
+    const tmpDir = path.join(os.tmpdir(), "opsmesh-data");
+    try {
+      if (!fs.existsSync(tmpDir)) {
+        fs.mkdirSync(tmpDir, { recursive: true });
+      }
+    } catch {
+      // Ignore if filesystem is completely read-only; globalThis cache still works
+    }
+    return path.join(tmpDir, "store.json");
+  }
+}
 
 function cloneSeed(): StoreData {
   return {
@@ -40,41 +64,37 @@ function cloneSeed(): StoreData {
 }
 
 function ensureStoreFile(): StoreData {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    if (!fs.existsSync(STORE_PATH)) {
-      const initial = cloneSeed();
-      fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), "utf8");
-      return initial;
-    }
-    const raw = fs.readFileSync(STORE_PATH, "utf8");
-    const parsed = JSON.parse(raw) as StoreData;
-    if (!Array.isArray(parsed.incidents) || !Array.isArray(parsed.runbooks)) {
-      throw new Error("Invalid store shape");
-    }
-    return parsed;
-  } catch {
-    const fallback = cloneSeed();
-    try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(STORE_PATH, JSON.stringify(fallback, null, 2), "utf8");
-    } catch {
-      // Ignore write error in read-only environments
-    }
-    return fallback;
+  if (globalThis.__opsmeshStore) {
+    return globalThis.__opsmeshStore;
   }
+
+  const storePath = resolveStorePath();
+  try {
+    if (fs.existsSync(storePath)) {
+      const raw = fs.readFileSync(storePath, "utf8");
+      const parsed = JSON.parse(raw) as StoreData;
+      if (Array.isArray(parsed.incidents) && Array.isArray(parsed.runbooks)) {
+        globalThis.__opsmeshStore = parsed;
+        return parsed;
+      }
+    }
+  } catch {
+    // Fall through to seed initialization
+  }
+
+  const initial = cloneSeed();
+  globalThis.__opsmeshStore = initial;
+  saveStore(initial);
+  return initial;
 }
 
 function saveStore(data: StoreData): void {
+  globalThis.__opsmeshStore = data;
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(STORE_PATH, JSON.stringify(data, null, 2), "utf8");
+    const storePath = resolveStorePath();
+    fs.writeFileSync(storePath, JSON.stringify(data, null, 2), "utf8");
   } catch {
-    // Non-fatal in ephemeral FS
+    // Non-fatal in read-only/ephemeral environments; globalThis holds live state
   }
 }
 
@@ -174,6 +194,34 @@ export function createIncident(input: {
   });
   saveStore(data);
   return record;
+}
+
+export function addRunbook(input: {
+  title: string;
+  category: string;
+  tags: string[];
+  symptoms: string;
+  remediation: string;
+  content: string;
+}): RunbookDoc {
+  const data = ensureStoreFile();
+  const nextNum = 600 + data.runbooks.length;
+  const doc: RunbookDoc = {
+    id: `RB-${nextNum}`,
+    ...input
+  };
+  data.runbooks.unshift(doc);
+  data.auditLog.unshift({
+    id: `aud-${Date.now()}`,
+    incidentId: "system",
+    incidentKey: doc.id,
+    actor: "sre-engineer",
+    action: "runbook.indexed",
+    detail: `Indexed runbook ${doc.id}: ${doc.title}`,
+    timestamp: new Date().toISOString()
+  });
+  saveStore(data);
+  return doc;
 }
 
 export function resetIncidentToOpen(id: string): IncidentRecord | undefined {

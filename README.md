@@ -23,13 +23,14 @@ flowchart LR
 
 ### Key Engineering Highlights
 - **Real-Time SSE Multi-Agent Pipeline** (`POST /api/incidents/[id]/run`): Streams stage transitions, tool-call traces, token/cost accounting, and retry logs directly to the dashboard.
-- **Strict Structured Output Guardrails (`zod`)**: Every agent response (`ForensicsOutput`, `RootCauseOutput`, `PatchSynthesizerOutput`, `VerificationOutput`) is schema-validated before mutating system state.
-- **429 Rate-Limit Resilience & Chaos Toggle**: Built-in exponential backoff with jitter (`withRetryBackoff`). Judges can toggle **429 Chaos: ON** in the UI to watch the orchestrator intercept a simulated HTTP 429 fault and recover cleanly.
-- **Pure-TypeScript BM25 Runbook Retriever** (`src/lib/rag/retriever.ts`): Ranks engineering runbooks (`RB-104`, `RB-209`, `RB-317`, `RB-412`, `RB-508`) with IDF + length normalization and surfaces exact citation scores.
+- **Strict Structured Output Guardrails & Self-Repair (`zod`)**: Every agent response (`ForensicsOutput`, `RootCauseOutput`, `PatchSynthesizerOutput`, `VerificationOutput`) is schema-validated before mutating system state, with automated schema-error repair hints on retries.
+- **429 Rate-Limit Resilience & Circuit Breaker**: Built-in exponential backoff with jitter (`withRetryBackoff`) and per-provider `CircuitBreaker` (`closed` / `open` / `half_open` exposed on `/api/health`). Judges can toggle **429 Chaos: ON** in the UI to watch fault recovery live.
+- **Pure-TypeScript BM25 Runbook Retriever** (`src/lib/rag/retriever.ts`): Ranks engineering runbooks (`RB-104`, `RB-209`, `RB-317`, `RB-412`, `RB-508`, plus custom runbooks via `/api/runbooks`) with IDF + length normalization and surfaces exact citation scores.
 - **Blast-Radius Policy Engine** (`src/lib/agents/policy.ts`): Computes a deterministic 0–100 risk score from severity, lines changed, critical-path impact, verification status, and model confidence.
 - **Hybrid Live + Replay Execution**:
   - **Replay Engine (Zero-Key)**: Deterministic high-fidelity execution out of the box so judges can test immediately without API keys.
   - **Gemini / OpenAI Live Mode**: Switch provider in the top bar or configure `.env.local` (`GEMINI_API_KEY` / `OPENAI_API_KEY`) for live LLM structured outputs.
+- **Serverless-Ready Persistence** (`src/lib/store/incidentStore.ts`): Uses `globalThis` state + writable disk/tmpdir fallback so it runs both locally and on Vercel serverless deployments.
 
 ---
 
@@ -40,7 +41,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000](http://localhost:3000). See [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) for the 2.5-minute walkthrough guide.
 
 ### Run Verification & Tests
 
@@ -50,16 +51,23 @@ npm test
 npm run build
 ```
 
+### Deploy to Vercel
+
+1. Import `RaghavParasher/opsmesh` in Vercel (framework: Next.js, root directory: `.`).
+2. Optionally set `GEMINI_API_KEY` or `OPENAI_API_KEY` in Environment Variables (works with zero keys in Replay mode too).
+3. Click **Deploy**.
+
 ---
 
 ## API Reference
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
-| `/api/health` | `GET` | Service readiness & provider configuration check |
+| `/api/health` | `GET` | Service readiness, circuit-breaker states & provider check |
 | `/api/incidents` | `GET` | Fetch incidents, indexed runbooks, and immutable audit ledger |
 | `/api/incidents` | `POST` | Ingest a custom incident with logs, stack trace, and code snippet |
 | `/api/incidents` | `DELETE` | Reset demo dataset to initial seed state |
 | `/api/incidents/[id]/run` | `POST` | Execute the 6-stage multi-agent DAG (Server-Sent Events stream) |
 | `/api/incidents/[id]/approve` | `POST` | HITL governance action (`approve`, `reject`, or `reset`) |
+| `/api/runbooks` | `GET` / `POST` | List or index custom runbooks into the live BM25 engine |
 | `/api/webhooks/pagerduty` | `POST` | Webhook endpoint for automated alert ingestion |
